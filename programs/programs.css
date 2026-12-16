@@ -8,6 +8,8 @@
 .flow p { color: var(--muted); font-size: 0.95rem; }
 .flow .time { padding: 2px 12px; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: 0.82rem; font-weight: 700; white-space: nowrap; }
 .flow-note { margin-top: 16px; font-size: 0.9rem; color: var(--muted); }
+.flow-title { margin: 32px 0 12px; font-size: 1.1rem; }
+.sec-head + .flow-title { margin-top: 0; }
 
 /* 子どもと大学生の役割（2つの枠） */
 .roles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
