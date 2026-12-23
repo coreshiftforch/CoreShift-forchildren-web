@@ -77,6 +77,7 @@ const state = {
   baseColor: FILAMENTS[2].hex,
   textColor: FILAMENTS[1].hex,
 };
+const DEFAULTS = JSON.stringify(state);   // 「つぎの人」で もどす値
 let done = false;                // できあがりの画面を出しているか
 
 const fontCache = {};            // id -> opentype の font
@@ -324,6 +325,7 @@ function rebuildBase() {
 // ══════════════════════════════════════════════════════════════════
 let charMeshes = [];        // state.chars と同じ順。字形が無い文字は 空き
 let floatingChars = [];     // 土台から はみ出している文字の番号
+let crowded = false;        // 名前が長くて 文字どうしが重なっているか
 
 // 輪郭を片側どれだけ太らせるか。「自動（線が消えないための下限）」と
 // 「本人が足すぶん」の 大きいほうを使う
@@ -496,14 +498,42 @@ function updateFloatWarn() {
       if (!baseSolid(sel.x + p.x * c - p.y * s, sel.y + p.x * s + p.y * c)) { floatingChars.push(i); return; }
     }
   });
-  const bad = floatingChars.length > 0;
-  floatWarn.hidden = !bad;
-  if (bad) {
+  crowded = isCrowded();
+  // いちばん大事なものを1つだけ出す。soft は「完成はできるけれど 気をつけて」
+  let warn = '', soft = false;
+  if (floatingChars.length) {
     const names = floatingChars.map(i => state.chars[i].char).join('');
-    floatWarn.textContent = `⚠「${names}」が どだいから はみだしてるよ！ 「うごかす」か「おおきさ」で なおしてね`;
+    warn = `⚠「${names}」が どだいから はみだしてるよ！ 「うごかす」か「おおきさ」で なおしてね`;
+  } else if (crowded) {
+    warn = state.charSize > minSizeForFont(state.fontId)
+      ? '⚠ もじが かさなってるよ！ 「おおきさ」を ちいさくしてね'
+      : '⚠ なまえが ながくて もじが かさなってるよ！ よこに ながい どだいに かえるか、なまえを みじかくしてね';
+  } else if (isTooThin()) {
+    warn = '⚠ もじが ちいさくて せんが きえるかも。フォントを「まる」か「ふとポップ」に するか、よこに ながい どだいに かえてね';
+    soft = true;
   }
+  floatWarn.hidden = !warn;
+  floatWarn.textContent = warn;
+  floatWarn.classList.toggle('soft', soft);
+  updateSizeHint();
   refreshReady();
 }
+
+// 横一列に並べた となりどうしの文字が 重なっているか。
+// ★手で動かした文字は わざと重ねていることがあるので 調べない
+function isCrowded() {
+  let prevRight = null;
+  for (let i = 0; i < state.chars.length; i++) {
+    const m = charMeshes[i], sel = state.chars[i];
+    if (!m || sel.moved) { prevRight = null; continue; }
+    const { min, max } = m.geometry.boundingBox;
+    if (prevRight !== null && sel.x + min.x < prevRight) return true;
+    prevRight = sel.x + max.x;
+  }
+  return false;
+}
+// 土台に入れるために、線が消えない大きさより 小さくしてあるか
+const isTooThin = () => state.chars.length > 0 && state.charSize < minSizeForFont(state.fontId);
 
 // つまみを動かしているあいだは、重い処理を 1フレームに1回だけにする
 function perFrame(fn) {
@@ -663,7 +693,11 @@ function updateSizeRange() {
   sliderSize.min = lo;
   sliderSize.max = CHAR_MAX;
   if (state.charSizeWanted < lo) state.charSizeWanted = lo;
-  $('sizeHint').textContent = lo > CHAR_MIN
+  updateSizeHint();
+}
+function updateSizeHint() {
+  const lo = minSizeForFont(state.fontId);
+  $('sizeHint').textContent = lo > CHAR_MIN && !isTooThin()
     ? `「${fontDef(state.fontId).name}」は せんが ほそいので ${(lo * MODEL_SCALE_XY).toFixed(1)}mm より おおきくするよ`
     : '';
 }
@@ -847,6 +881,7 @@ function refreshReady() {
   if (!font) why = 'フォントを よみこみ中…';
   else if (!state.chars.length) why = '②で なまえを いれてね';
   else if (floatingChars.length) why = 'もじが どだいから はみだしてるよ';
+  else if (crowded) why = 'もじが かさなってるよ。どだいか なまえを かえてね';
   btnComplete.disabled = !!why;
   $('completeHint').textContent = why;
 }
@@ -929,8 +964,8 @@ function showDone() {
   }
   $('doneEvent').hidden = !IS_EVENT;
   $('doneDemo').hidden = IS_EVENT;
-  $('btnSubmit').disabled = false;
-  setSubmitMsg('', '');
+  if (!sending) setSubmitMsg(isSent() ? '✓ この さくひんは もう おくってあるよ' : '', isSent() ? 'ok' : '');
+  refreshSubmitUI();
   showPage(DONE_PAGE);
 }
 
@@ -947,31 +982,151 @@ function setSubmitMsg(text, kind) {
   const el = $('submitMsg');
   el.textContent = text;
   el.className = 'status-msg ' + kind;
+  panel.scrollTop = 0;   // 結果の文は いちばん上にある
+}
+
+let sending = false;
+let lastSubmit = null;   // { sig, id, ok } さいごに送った作品。同じ作品を 2回保存しないため
+
+// 作品の中身を表す文字列。同じなら 同じ作品
+function designSig() {
+  const { step, active, charSizeWanted, ...design } = state;
+  return JSON.stringify(design);
+}
+const isSent = () => !!lastSubmit && lastSubmit.ok && lastSubmit.sig === designSig();
+
+function refreshSubmitUI() {
+  $('btnSubmit').disabled = sending;
+  // 送りおわったら「おくる」を しまって、すぐ下に「つぎの人」が見えるようにする
+  $('btnSubmit').hidden = $('submitHint').hidden = isSent();
+  $('btnNextPerson').disabled = sending;
+  $('btnNextPerson').classList.toggle('primary', IS_EVENT && isSent());
 }
 
 /* 3mf を Apps Script へ送る（保存先のフォルダは あちらが決める）。
-   ★mode:'no-cors' なので、届いたかどうかの返事は 読めない。
-     ここで分かるのは「送りだせたか」まで。届いたかは ドライブで確かめる。 */
+   ★Content-Type は text/plain のままにすること。application/json にすると
+     ブラウザが先に確認の通信（preflight）を送り、Apps Script は それに答えられない。
+   返事は { ok:true } か { ok:false, reason }。保存できたと 返ってきたときだけ「おくりました」と出す。 */
+async function postPlate(payload) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), CFG.SUBMIT_TIMEOUT_SEC * 1000);
+  try {
+    const res = await fetch(CFG.SUBMIT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+      signal: ctl.signal,
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 $('btnSubmit').onclick = async () => {
-  const btn = $('btnSubmit');
-  btn.disabled = true;
-  setSubmitMsg('おくっています…', '');
+  if (sending) return;
+  sending = true;
+  refreshSubmitUI();
+  setSubmitMsg('おくっています… そのまま まってね', '');
+  const sig = designSig();
+  // 送りなおしは 同じ番号で送る（1回目が じつは届いていても、2つ目を作らせない）
+  if (!lastSubmit || lastSubmit.sig !== sig) {
+    lastSubmit = { sig, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 10), ok: false };
+  }
+  const job = lastSubmit;
+  let msg = '⚠ おくれたか たしかめられませんでした。でんぱを たしかめて もういちど おしてね', kind = 'err';
   try {
     modelGroup.updateMatrixWorld(true);
     const bytes = build3MF({ baseMesh, charMeshes, baseColor: state.baseColor, textColor: printTextColor() });
-    await fetch(CFG.SUBMIT_URL, {
-      method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ name: plateFileBase(), stl: bytesToBase64(bytes) }),
+    const res = await postPlate({
+      name: plateFileBase(), stl: bytesToBase64(bytes), id: job.id, pass: window.NAMEPLATE_GATE.pass(),
     });
-    setSubmitMsg('✓ おくりました！ スタッフに こえを かけてね 🎉', 'ok');
+    if (res && res.ok === true) {
+      job.ok = true;
+      msg = '✓ おくりました！ スタッフに こえを かけてね 🎉'; kind = 'ok';
+    } else if (res && res.reason === 'mismatch') {
+      msg = '⚠ あいことばを いれなおしてから、もういちど おしてね';
+      window.NAMEPLATE_GATE.reopen();
+    } else {
+      console.error('保存できませんでした:', res);
+      msg = '⚠ ほぞん できませんでした。もういちど おしてね。だめなら スタッフを よんでね';
+    }
   } catch (e) {
     console.error(e);
-    setSubmitMsg('⚠ おくれませんでした。でんぱを たしかめて もういちど おしてね', 'err');
-    btn.disabled = false;
   }
+  sending = false;
+  setSubmitMsg(msg, kind);
+  refreshSubmitUI();
+  saveDraft();
 };
+
+// ══════════════════════════════════════════════════════════════════
+//  つくりかけの保存 ／ つぎの人
+// ══════════════════════════════════════════════════════════════════
+// 再読みこみしても 続きから作れるように、同じタブの中にだけ残す。
+// ★名前が入っているので localStorage には置かない（共用の端末に 残ってしまう）
+const DRAFT_KEY = 'nameplate_draft_v1';
+let lastDraft = '';
+function saveDraft() {
+  const s = JSON.stringify({ state, lastSubmit });
+  if (s === lastDraft) return;
+  lastDraft = s;
+  try { sessionStorage.setItem(DRAFT_KEY, s); } catch (e) {}
+}
+function loadDraft() {
+  try {
+    const d = JSON.parse(sessionStorage.getItem(DRAFT_KEY));
+    if (!d || !SHAPES.some(s => s.id === d.state.shape) || !Array.isArray(d.state.chars)) return;
+    Object.assign(state, d.state);
+    lastSubmit = d.lastSubmit || null;
+  } catch (e) {}
+}
+
+// state の中身を 画面ぜんぶに映す（はじめ・続きから・つぎの人 で使う）
+function applyState() {
+  sliderBaseW.value = Math.round(state.baseSX * 100);
+  sliderBaseH.value = Math.round(state.baseSY * 100);
+  sliderBold.value = Math.round(state.charBold * 100);
+  charsInput.value = state.chars.map(c => c.char).join('');
+  font = fontCache[state.fontId] || font;
+  syncShapeUI();
+  updateSizeRange();
+  syncSizeUI();
+  syncColorUI();
+  syncHoleUI();
+  refreshChips();
+  renderFontPanel();
+  for (const m of charMeshes) if (m) disposeMesh(m);   // 前の作品の文字が 残らないように
+  charMeshes = [];
+  applyBaseChange();
+  rebuildChars();
+  goStep(state.step);
+}
+
+function restart() {
+  if (done) leaveDone();
+  Object.assign(state, JSON.parse(DEFAULTS));
+  lastSubmit = null;
+  applyState();
+  saveDraft();
+}
+
+// まちがって消さないよう、送っていない作品があるときは 2回おして消す
+function armRestart(btn, label) {
+  let timer = 0;
+  const reset = () => { clearTimeout(timer); timer = 0; btn.textContent = label; btn.classList.remove('sure'); };
+  reset();
+  btn.onclick = () => {
+    if (timer || !state.chars.length || isSent()) { reset(); restart(); return; }
+    btn.textContent = 'いまの さくひんが きえるよ。いいなら もういちど おしてね';
+    btn.classList.add('sure');
+    timer = setTimeout(reset, 5000);
+  };
+}
+if (!IS_EVENT) $('doneDemo').after($('btnNextPerson'));   // お試し版では じゃまにならない いちばん下に
+armRestart($('btnNextPerson'), IS_EVENT ? '👤 つぎの人が つくる' : '🔄 さいしょから つくる');
+armRestart($('btnRestart'), IS_EVENT ? '👤 つぎの人が つくる（さいしょから）' : '🔄 さいしょから つくりなおす');
 
 // ══════════════════════════════════════════════════════════════════
 //  ステップの切りかえ
@@ -1003,6 +1158,7 @@ function goStep(i) {
   state.step = Math.max(0, Math.min(LAST_STEP, i));
   showPage(state.step);
   if (isCharStep()) { refreshChips(); syncCharUI(); }
+  $('btnRestart').hidden = !state.chars.length;
   updateColors();
   refreshReady();
   const want = viewForStep(state.step);
@@ -1022,15 +1178,9 @@ if (IS_EVENT) {
   $('appTitle').textContent = '🪪 なまえプレート（イベント会場用）';
   document.title = 'なまえプレート（イベント会場用）｜ CoreShift for children';
 }
+loadDraft();
 rebuildBase();
-syncShapeUI();
-updateBaseSizeLabel();
-updateMoveRanges();
-updateSizeRange();
-syncSizeUI();
-syncColorUI();
-syncHoleUI();
-refreshChips();
-renderFontPanel();
-goStep(0);
+applyState();
 loadFonts();
+setInterval(saveDraft, 1000);
+window.addEventListener('pagehide', saveDraft);

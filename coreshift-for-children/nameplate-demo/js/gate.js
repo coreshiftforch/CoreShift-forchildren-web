@@ -2,7 +2,9 @@
    あいことばの入口（イベント会場モード ?mode=event のときだけ出る）
 
    ・4けたの数字を Apps Script（config.js の GATE_URL）に聞いて確かめる。
-   ・合っていたら UNLOCK_MINUTES のあいだは 聞きなおさない。
+   ・合っていたら UNLOCK_MINUTES のあいだは 聞きなおさない（同じタブの中だけ）。
+   ・通ったあいことばは、作品を送るときにも いっしょに送る（window.NAMEPLATE_GATE.pass）。
+     会場の外から送られるのを、受けとる側の Apps Script で止めるため。
    ・window.IS_EVENT_MODE を立てる。app.js は これを見て
      「3Dプリンターへ おくる」ボタンを出すかどうかを決める。
    ══════════════════════════════════════════════════════════════ */
@@ -14,25 +16,28 @@
   window.IS_EVENT_MODE = isEvent;
   if (!isEvent) return;
 
-  var KEY = 'nameplate_unlocked_at';
+  /* ★あいことばも覚えるので、タブを閉じたら消える sessionStorage だけに置く */
+  var KEY = 'nameplate_unlocked';
+  var saved = null;          // { t: 通った時刻, pass: あいことば }
   var LIMIT_MS = CFG.UNLOCK_MINUTES * 60 * 1000;
 
   function isUnlocked() {
-    var raw = null;
-    try { raw = localStorage.getItem(KEY); } catch (e) {}
-    if (!raw) { try { raw = sessionStorage.getItem(KEY); } catch (e) {} }
-    var t = Number(raw);
-    if (t && (Date.now() - t) < LIMIT_MS) return true;
-    try { localStorage.removeItem(KEY); } catch (e) {}
+    try { saved = JSON.parse(sessionStorage.getItem(KEY)); } catch (e) {}
+    if (saved && saved.pass && (Date.now() - saved.t) < LIMIT_MS) return true;
+    saved = null;
     try { sessionStorage.removeItem(KEY); } catch (e) {}
     return false;
   }
-  function remember() {
-    var now = String(Date.now());
-    try { localStorage.setItem(KEY, now); } catch (e) {}
-    try { sessionStorage.setItem(KEY, now); } catch (e) {}
+  function remember(pass) {
+    saved = { t: Date.now(), pass: pass };
+    try { sessionStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {}
   }
-  if (isUnlocked()) return;
+
+  window.NAMEPLATE_GATE = {
+    pass: function () { return saved ? saved.pass : ''; },
+    /* 送るときに「あいことばが ちがう」と返ってきたら、作品を残したまま 聞きなおす */
+    reopen: function () { gate.querySelector('.gate-input').value = ''; document.body.appendChild(gate); },
+  };
 
   var gate = document.createElement('div');
   gate.className = 'gate';
@@ -46,7 +51,7 @@
       '<div class="gate-msg"></div>' +
       '<a class="gate-link" href="./">あいことばを持っていない方（Web体験デモへ）</a>' +
     '</div>';
-  document.body.appendChild(gate);
+  if (!isUnlocked()) document.body.appendChild(gate);
 
   var inp = gate.querySelector('.gate-input');
   var btn = gate.querySelector('.gate-btn');
@@ -80,9 +85,9 @@
     setTimeout(function () { fin(null); }, 20000);
   }
 
-  function finish(ok) {
+  function finish(ok, pass) {
     btn.disabled = false;
-    if (ok === true) { remember(); gate.remove(); return; }
+    if (ok === true) { remember(pass); msg.textContent = ''; gate.remove(); return; }
     msg.className = 'gate-msg err';
     msg.textContent = ok === false ? 'あいことばが ちがいます'
                                    : 'いま かくにん できませんでした。もういちど おしてね';
@@ -95,9 +100,9 @@
     msg.className = 'gate-msg';
     msg.textContent = 'かくにん中…';
     ask(pass, function (ok) {
-      if (ok !== null) return finish(ok);
+      if (ok !== null) return finish(ok, pass);
       msg.textContent = 'でんぱを さがしています…';   // 1回だけ やりなおす
-      ask(pass, finish);
+      ask(pass, function (ok2) { finish(ok2, pass); });
     });
   }
 

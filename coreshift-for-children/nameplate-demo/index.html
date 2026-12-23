@@ -58,6 +58,7 @@
         </div>
         <div class="hint-line" id="baseSizeHint"></div>
         <div class="center"><button class="mini-btn" id="btnBaseReset">おおきさを もとに もどす</button></div>
+        <div class="center"><button class="mini-btn restart" id="btnRestart" hidden></button></div>
       </div>
 
       <!-- ② なまえ -->
@@ -157,14 +158,15 @@
       <!-- できあがり -->
       <div class="step-page" data-page="8">
         <div class="panel-title">🎉 できあがり！</div>
-        <dl class="info" id="doneInfo"></dl>
 
-        <!-- イベント会場モードだけ -->
+        <!-- イベント会場モードだけ。★結果の文は ボタンより上に置く（下だと スマホで かくれる） -->
         <div id="doneEvent" hidden>
+          <div class="status-msg" id="submitMsg" role="status"></div>
           <button class="action-btn green big" id="btnSubmit">🖨 3Dプリンターへ おくる</button>
-          <div class="hint-line">かいじょうの スタッフの パソコンへ データを おくります</div>
-          <div class="status-msg" id="submitMsg"></div>
+          <div class="hint-line" id="submitHint">かいじょうの スタッフの パソコンへ データを おくります</div>
         </div>
+        <button class="action-btn next-person" id="btnNextPerson"></button>
+        <dl class="info" id="doneInfo"></dl>
 
         <!-- Web体験デモだけ -->
         <div id="doneDemo" class="note">

@@ -18,6 +18,9 @@ window.NAMEPLATE_CONFIG = {
   /* あいことばを入れてから 何分間 聞きなおさないか */
   UNLOCK_MINUTES: 20,
 
+  /* 「おくる」を押してから 何秒まで 返事を待つか（こえたら「もういちど」と出す） */
+  SUBMIT_TIMEOUT_SEC: 45,
+
   /* できあがりの最大サイズ（穴のリングこみ・mm）。こえるときは土台を自動で縮める */
   PLATE_MAX_W_MM: 50,
   PLATE_MAX_H_MM: 40,
