@@ -71,6 +71,7 @@ const state = {
   charBold: 0,                   // 線をどれだけ太くするか（0〜1）
   charSize: CHAR_DEFAULT,        // 実際に使う大きさ（土台に収まるよう 自動で抑える）
   charSizeWanted: CHAR_DEFAULT,  // 本人が選んだ大きさ。土台が広がれば ここまで戻す
+  sizeTouched: false,            // 本人が つまみで 大きさを選んだか
   chars: [],                     // { char, depth, x, y, rot, moved }
   active: 0,                     // いま さわっている文字の番号
   colorMode: '2',                // '1' | '2'
@@ -458,17 +459,51 @@ function updateColors() {
   });
 }
 
-// i 番目の文字の「さいしょの ばしょ」（横一列に並べたとき）
-function autoPos(i) {
-  const n = state.chars.length;
-  const step = Math.min(state.charSize * 1.05, (safeHalf.x * 2) / n);
-  return { x: -step * (n - 1) / 2 + i * step, y: 0 };
+// 1文字の輪郭（大きさ1・まんなか そろえ）。大きさを変えても 形は同じなので 覚えておく
+const unitCache = new Map();
+function unitGlyph(ch) {
+  const key = state.fontId + ch;
+  if (unitCache.has(key)) return unitCache.get(key);
+  // 大きさ100で作って 1/100 にする（小さく作ると 座標が丸められて ずれるため）
+  const all = [];
+  for (const sh of pathToShapes(font.getPath(ch, 0, 0, 100))) for (const p of sh.getPoints(6)) all.push({ x: p.x / 100, y: p.y / 100 });
+  let g = { w: 0, pts: [] };
+  if (all.length) {
+    const xs = all.map(p => p.x), ys = all.map(p => p.y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    g = { w: x1 - x0, pts: thinOutline(all.map(p => ({ x: p.x - (x0 + x1) / 2, y: p.y - (y0 + y1) / 2 }))) };
+  }
+  unitCache.set(key, g);
+  return g;
 }
+
+// 横一列に並べたときの 文字の よこ位置。ふだんは 同じ間かく。
+// それだと となりと重なるときだけ、文字の幅に合わせて つめて並べる（「Haruto」のように幅がちがう名前）
+function rowXs(size) {
+  const n = state.chars.length;
+  const step = Math.min(size * 1.05, (safeHalf.x * 2) / n);
+  const even = state.chars.map((_, i) => -step * (n - 1) / 2 + i * step);
+  if (!font) return even;
+  const w = state.chars.map(c => unitGlyph(c.char).w * size + 2 * dilateFor(size));
+  if (w.every((v, i) => !i || even[i] - even[i - 1] >= (v + w[i - 1]) / 2)) return even;
+  const gap = size * 0.04;
+  let x = -(w.reduce((p, v) => p + v, 0) + gap * (n - 1)) / 2;
+  return w.map(v => { const c = x + v / 2; x += v + gap; return c; });
+}
+// この大きさで横一列に並べて、土台に乗りきるか（手で動かした文字は 見ない）
+function rowFits(size) {
+  const xs = rowXs(size);
+  return state.chars.every((c, i) => c.moved ||
+    unitGlyph(c.char).pts.every(p => baseSolid(xs[i] + p.x * size, p.y * size)));
+}
+// i 番目の文字の「さいしょの ばしょ」（横一列に並べたとき）
+const autoPos = i => ({ x: rowXs(state.charSize)[i], y: 0 });
 // 手で動かしていない文字を 横一列に並べなおす
 function autoLayout() {
+  const xs = rowXs(state.charSize);
   state.chars.forEach((sel, i) => {
     if (sel.moved) return;
-    Object.assign(sel, autoPos(i), { rot: 0 });
+    Object.assign(sel, { x: xs[i], y: 0, rot: 0 });
   });
 }
 
@@ -480,7 +515,14 @@ function clampCharSize() {
   const limit = Math.floor(Math.min((safeHalf.x * 2) / (n * 1.05), safeHalf.y * 1.8));
   // 線が消えない下限まで上げる。ただし 入りきらないときは はみ出させないほうを優先
   const floor = Math.min(minSizeForFont(state.fontId), Math.max(CHAR_MIN, limit));
-  const s = Math.max(floor, Math.min(state.charSizeWanted, limit));
+  let s = Math.max(floor, Math.min(state.charSizeWanted, limit));
+  // ★limit は ひかえめな目安。本人が大きさを選んだときは、本当に乗りきるなら その大きさを守る。
+  //   これをしないと、土台の形を変えただけで 大きくした文字が 小さく戻ってしまう
+  if (state.sizeTouched && font && state.charSizeWanted > s) {
+    let k = state.charSizeWanted;
+    while (k > s && !rowFits(k)) k--;
+    s = k;
+  }
   if (s === state.charSize) return false;
   state.charSize = s;
   syncSizeUI();
@@ -501,13 +543,14 @@ function updateFloatWarn() {
   crowded = isCrowded();
   // いちばん大事なものを1つだけ出す。soft は「完成はできるけれど 気をつけて」
   let warn = '', soft = false;
-  if (floatingChars.length) {
+  const smallest = state.charSize <= minSizeForFont(state.fontId);
+  if (smallest && (crowded || floatingChars.some(i => !state.chars[i].moved))) {
+    warn = '⚠ なまえが ながくて はいりきらないよ！ よこに ながい どだいに かえるか、なまえを みじかくしてね';
+  } else if (floatingChars.length) {
     const names = floatingChars.map(i => state.chars[i].char).join('');
     warn = `⚠「${names}」が どだいから はみだしてるよ！ 「うごかす」か「おおきさ」で なおしてね`;
   } else if (crowded) {
-    warn = state.charSize > minSizeForFont(state.fontId)
-      ? '⚠ もじが かさなってるよ！ 「おおきさ」を ちいさくしてね'
-      : '⚠ なまえが ながくて もじが かさなってるよ！ よこに ながい どだいに かえるか、なまえを みじかくしてね';
+    warn = '⚠ もじが かさなってるよ！ 「おおきさ」を ちいさくしてね';
   } else if (isTooThin()) {
     warn = '⚠ もじが ちいさくて せんが きえるかも。フォントを「まる」か「ふとポップ」に するか、よこに ながい どだいに かえてね';
     soft = true;
@@ -704,6 +747,7 @@ function updateSizeHint() {
 const queueRelayout = perFrame(relayoutChars);
 sliderSize.addEventListener('input', () => {
   state.charSize = state.charSizeWanted = parseInt(sliderSize.value);
+  state.sizeTouched = true;
   syncSizeUI();
   queueRelayout();
 });
@@ -990,7 +1034,7 @@ let lastSubmit = null;   // { sig, id, ok } さいごに送った作品。同じ
 
 // 作品の中身を表す文字列。同じなら 同じ作品
 function designSig() {
-  const { step, active, charSizeWanted, ...design } = state;
+  const { step, active, charSizeWanted, sizeTouched, ...design } = state;
   return JSON.stringify(design);
 }
 const isSent = () => !!lastSubmit && lastSubmit.ok && lastSubmit.sig === designSig();
