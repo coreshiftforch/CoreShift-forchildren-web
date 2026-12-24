@@ -558,12 +558,15 @@ function updateFloatWarn() {
   let warn = '', soft = false;
   const smallest = state.charSize <= minSizeForFont(state.fontId);
   if (smallest && floatingChars.some(i => !state.chars[i].moved)) {
-    warn = '⚠ なまえが ながくて はいりきらないよ！ よこに ながい どだいに かえるか、なまえを みじかくしてね';
+    const fits = thickFontsThatFit();
+    warn = fits
+      ? `⚠ はいりきらないよ！ フォントを${fits}に するか、よこに ながい どだいに かえてね`
+      : '⚠ なまえが ながすぎるよ！ よこに ながい どだいに かえるか、みじかくしてね';
   } else if (floatingChars.length) {
     const names = floatingChars.map(i => state.chars[i].char).join('');
     warn = `⚠「${names}」が どだいから はみだしてるよ！ 「うごかす」か「おおきさ」で なおしてね`;
   } else if (isTooThin()) {
-    warn = '⚠ もじが ちいさくて せんが きえるかも。フォントを「まる」か「ふとポップ」に かえてね';
+    warn = `⚠ ほそい せんが きえるかも。${thickFontsThatFit() ? `フォントを${thickFontsThatFit()}に` : 'よこに ながい どだいに'} かえてね`;
     soft = true;
   } else if (state.chars.length && state.colorMode === '2' && state.baseColor === state.textColor) {
     warn = '⚠ もじと どだいが おなじ いろだよ。なまえが みえにくいかも';
@@ -576,6 +579,20 @@ function updateFloatWarn() {
   refreshReady();
 }
 
+// いちばん小さくしても線が消えない書体のうち、いまの名前が土台に入るもの（「まる」か「ふとポップ」）。
+// 入らない書体を すすめないように、じっさいに並べてみて選ぶ
+function thickFontsThatFit() {
+  const nowId = state.fontId, nowFont = font;
+  const ok = FONTS.filter(f => {
+    if (f.id === nowId || !fontCache[f.id] || minSizeForFont(f.id) > CHAR_MIN) return false;
+    state.fontId = f.id;
+    font = fontCache[f.id];
+    return rowFits(CHAR_MIN);
+  });
+  state.fontId = nowId;
+  font = nowFont;
+  return ok.map(f => `「${f.name}」`).join('か');
+}
 // 土台に入れるために、線が消えない大きさより 小さくしてあるか
 const isTooThin = () => state.chars.length > 0 && state.charSize < minSizeForFont(state.fontId);
 
@@ -1030,6 +1047,7 @@ function showDone() {
   if (!sending) setSubmitMsg(isSent() ? '✓ この さくひんは もう おくってあるよ' : '', isSent() ? 'ok' : '');
   refreshSubmitUI();
   showPage(DONE_PAGE);
+  waitForQuiet();
 }
 
 function leaveDone() {
@@ -1121,6 +1139,7 @@ $('btnSubmit').onclick = async () => {
   sending = false;
   setSubmitMsg(msg, kind);
   refreshSubmitUI();
+  if (job.ok) waitForQuiet();   // 「おくる」が消えて「つぎの人」が 上がってくるため
   saveDraft();
 };
 
@@ -1176,23 +1195,35 @@ function restart() {
   saveDraft();
 }
 
-// まちがって消さないよう、送っていない作品があるときは 2回おして消す
-function armRestart(btn, label) {
-  let timer = 0, armedAt = 0;
-  const reset = () => { clearTimeout(timer); timer = 0; btn.textContent = label; btn.classList.remove('sure'); };
-  reset();
-  btn.onclick = () => {
-    if (timer && Date.now() - armedAt < 700) return;   // うっかり 2回たたいたときは 消さない
-    if (timer || !state.chars.length || isSent()) { reset(); restart(); return; }
-    btn.textContent = 'いまの さくひんが きえるよ。いいなら もういちど おしてね';
-    btn.classList.add('sure');
-    armedAt = Date.now();
-    timer = setTimeout(reset, 5000);
-  };
+// ── 連打よけ ──
+// 画面が切りかわった直後は、指が しばらく止まるまで ボタンを効かせない。
+// ★「かんせい」を たたき続けた子が、同じ場所に出てくる「つぎの人」まで押してしまうため
+const QUIET_MS = 700;
+let quietTimer = 0;
+function waitForQuiet() {
+  clearTimeout(quietTimer);
+  document.body.classList.add('resting');
+  quietTimer = setTimeout(() => { quietTimer = 0; document.body.classList.remove('resting'); }, QUIET_MS);
 }
+document.addEventListener('pointerdown', () => { if (quietTimer) waitForQuiet(); }, true);
+document.addEventListener('click', e => {
+  if (!quietTimer || !e.target.closest('#panel, #askRestart')) return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+
+// 送っていない作品があるときは、消していいか 聞いてから消す
+function askRestart() {
+  if (!state.chars.length || isSent()) { restart(); waitForQuiet(); return; }
+  $('askRestart').hidden = false;
+  waitForQuiet();
+}
+$('btnAskNo').onclick = () => { $('askRestart').hidden = true; };
+$('btnAskYes').onclick = () => { $('askRestart').hidden = true; restart(); };
+$('btnNextPerson').textContent = IS_EVENT ? '👤 つぎの人が つくる' : '🔄 さいしょから つくる';
+$('btnRestart').textContent = IS_EVENT ? '👤 つぎの人が つくる（さいしょから）' : '🔄 さいしょから つくりなおす';
+$('btnNextPerson').onclick = $('btnRestart').onclick = askRestart;
 if (!IS_EVENT) $('doneDemo').after($('btnNextPerson'));   // お試し版では じゃまにならない いちばん下に
-armRestart($('btnNextPerson'), IS_EVENT ? '👤 つぎの人が つくる' : '🔄 さいしょから つくる');
-armRestart($('btnRestart'), IS_EVENT ? '👤 つぎの人が つくる（さいしょから）' : '🔄 さいしょから つくりなおす');
 
 // ══════════════════════════════════════════════════════════════════
 //  ステップの切りかえ
