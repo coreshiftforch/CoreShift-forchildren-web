@@ -313,7 +313,7 @@ input[type=range]::-moz-range-thumb {
 .ask-box.swap .ask-btns { flex-direction: column-reverse; }
 .ask-box .yes { background: var(--panel2); color: var(--err2); border: 2px solid var(--err); }
 /* 連打よけで 休んでいるあいだ（app.js の waitForQuiet） */
-.resting .ask-box button, .resting .next-person, .resting #btnSubmit { opacity: .45; }
+.resting .ask-box button, .resting .next-person, .resting #btnSubmit, .held { opacity: .45; }
 
 /* ── あいことばの入口（gate.js）─────────────────────────── */
 .gate {
