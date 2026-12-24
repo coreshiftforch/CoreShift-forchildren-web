@@ -34,8 +34,9 @@
 
   <div class="stage">
     <canvas id="canvas"></canvas>
-    <div class="stage-hint">ゆび1ぽん：まわす ／ 2ほん：ズーム</div>
     <div class="stage-warn" id="floatWarn" hidden></div>
+    <div class="stage-hint">ゆび1ぽん：まわす ／ 2ほん：ズーム</div>
+    <div class="no3d" id="no3d" hidden>⚠ この がめんでは 3Dを うごかせません。<br>ほかの ブラウザ（Chrome・Safari など）か、ほかの スマホ・パソコンで ひらいてね</div>
     <div id="celebrate"></div>
   </div>
 
@@ -64,7 +65,8 @@
       <!-- ② なまえ -->
       <div class="step-page" data-page="1">
         <div class="panel-title">② なまえを いれよう <small>12もじまで</small></div>
-        <input type="text" id="charsInput" class="chars-input" maxlength="12" placeholder="なまえ">
+        <input type="text" id="charsInput" class="chars-input" placeholder="なまえ">
+        <div class="hint-line warn" id="nameHint" role="status"></div>
         <div class="hint-line">えいすうじ・ひらがな・カタカナ・きごう（ ( ) _ - ! ? &amp; @ など）が つかえるよ。かんじは いれられません</div>
         <div class="hint-line warn" id="fontStatus">フォント よみこみ中…</div>
       </div>
@@ -151,8 +153,8 @@
           <button class="opt-btn" data-hole="left">ひだり</button>
           <button class="opt-btn" data-hole="right">みぎ</button>
         </div>
-        <button class="action-btn purple big" id="btnComplete">🎉 かんせい！</button>
         <div class="hint-line warn" id="completeHint"></div>
+        <button class="action-btn purple big" id="btnComplete">🎉 かんせい！</button>
       </div>
 
       <!-- できあがり -->
