@@ -56,7 +56,7 @@ const FONTS = [
 const fontDef = id => FONTS.find(f => f.id === id) || FONTS[0];
 
 const STEP_CAPS = ['どだい', 'なまえ', 'フォント', 'おおきさ', 'うごかす', 'たかさ', 'いろ', 'あな'];
-const STEP_MOVE = 4, STEP_DEPTH = 5, STEP_COLOR = 6, STEP_HOLE = 7;
+const STEP_NAME = 1, STEP_MOVE = 4, STEP_DEPTH = 5, STEP_COLOR = 6, STEP_HOLE = 7;
 const LAST_STEP = STEP_CAPS.length - 1;
 const DONE_PAGE = STEP_CAPS.length;        // できあがりの画面（ステップの丸には出ない）
 const isCharStep = () => state.step === STEP_MOVE || state.step === STEP_DEPTH;
@@ -109,7 +109,13 @@ const celEl       = $('celebrate');
 // ══════════════════════════════════════════════════════════════════
 //  3Dの窓
 // ══════════════════════════════════════════════════════════════════
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+} catch (e) {
+  $('no3d').hidden = false;
+  throw e;   // 3Dなしでは作れないので ここで止める
+}
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setClearColor(0x0a0f1e);
 
@@ -326,7 +332,6 @@ function rebuildBase() {
 // ══════════════════════════════════════════════════════════════════
 let charMeshes = [];        // state.chars と同じ順。字形が無い文字は 空き
 let floatingChars = [];     // 土台から はみ出している文字の番号
-let crowded = false;        // 名前が長くて 文字どうしが重なっているか
 
 // 輪郭を片側どれだけ太らせるか。「自動（線が消えないための下限）」と
 // 「本人が足すぶん」の 大きいほうを使う
@@ -467,11 +472,11 @@ function unitGlyph(ch) {
   // 大きさ100で作って 1/100 にする（小さく作ると 座標が丸められて ずれるため）
   const all = [];
   for (const sh of pathToShapes(font.getPath(ch, 0, 0, 100))) for (const p of sh.getPoints(6)) all.push({ x: p.x / 100, y: p.y / 100 });
-  let g = { w: 0, pts: [] };
+  let g = { w: 0, y0: 0, y1: 0, pts: [] };
   if (all.length) {
     const xs = all.map(p => p.x), ys = all.map(p => p.y);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-    g = { w: x1 - x0, pts: thinOutline(all.map(p => ({ x: p.x - (x0 + x1) / 2, y: p.y - (y0 + y1) / 2 }))) };
+    g = { w: x1 - x0, y0, y1, pts: thinOutline(all.map(p => ({ x: p.x - (x0 + x1) / 2, y: p.y - (y0 + y1) / 2 }))) };
   }
   unitCache.set(key, g);
   return g;
@@ -485,25 +490,34 @@ function rowXs(size) {
   const even = state.chars.map((_, i) => -step * (n - 1) / 2 + i * step);
   if (!font) return even;
   const w = state.chars.map(c => unitGlyph(c.char).w * size + 2 * dilateFor(size));
-  if (w.every((v, i) => !i || even[i] - even[i - 1] >= (v + w[i - 1]) / 2)) return even;
   const gap = size * 0.04;
+  if (w.every((v, i) => !i || even[i] - even[i - 1] >= (v + w[i - 1]) / 2 + gap)) return even;
   let x = -(w.reduce((p, v) => p + v, 0) + gap * (n - 1)) / 2;
   return w.map(v => { const c = x + v / 2; x += v + gap; return c; });
 }
+// 横一列に並べたときの 文字の たて位置（文字のまんなか）。書体の決めた高さのまま並べて、
+// 名前ぜんたいを 上下のまんなかに置く。「ょ」「っ」「.」「_」が 下のほうに来る
+function rowYs(size) {
+  if (!font) return state.chars.map(() => 0);
+  const gs = state.chars.map(c => unitGlyph(c.char)).filter(g => g.pts.length);
+  if (!gs.length) return state.chars.map(() => 0);
+  const mid = (Math.min(...gs.map(g => g.y0)) + Math.max(...gs.map(g => g.y1))) / 2;
+  return state.chars.map(c => { const g = unitGlyph(c.char); return ((g.y0 + g.y1) / 2 - mid) * size; });
+}
 // この大きさで横一列に並べて、土台に乗りきるか（手で動かした文字は 見ない）
 function rowFits(size) {
-  const xs = rowXs(size);
+  const xs = rowXs(size), ys = rowYs(size);
   return state.chars.every((c, i) => c.moved ||
-    unitGlyph(c.char).pts.every(p => baseSolid(xs[i] + p.x * size, p.y * size)));
+    unitGlyph(c.char).pts.every(p => baseSolid(xs[i] + p.x * size, ys[i] + p.y * size)));
 }
 // i 番目の文字の「さいしょの ばしょ」（横一列に並べたとき）
-const autoPos = i => ({ x: rowXs(state.charSize)[i], y: 0 });
+const autoPos = i => ({ x: rowXs(state.charSize)[i], y: rowYs(state.charSize)[i] });
 // 手で動かしていない文字を 横一列に並べなおす
 function autoLayout() {
-  const xs = rowXs(state.charSize);
+  const xs = rowXs(state.charSize), ys = rowYs(state.charSize);
   state.chars.forEach((sel, i) => {
     if (sel.moved) return;
-    Object.assign(sel, { x: xs[i], y: 0, rot: 0 });
+    Object.assign(sel, { x: xs[i], y: ys[i], rot: 0 });
   });
 }
 
@@ -540,19 +554,19 @@ function updateFloatWarn() {
       if (!baseSolid(sel.x + p.x * c - p.y * s, sel.y + p.x * s + p.y * c)) { floatingChars.push(i); return; }
     }
   });
-  crowded = isCrowded();
   // いちばん大事なものを1つだけ出す。soft は「完成はできるけれど 気をつけて」
   let warn = '', soft = false;
   const smallest = state.charSize <= minSizeForFont(state.fontId);
-  if (smallest && (crowded || floatingChars.some(i => !state.chars[i].moved))) {
+  if (smallest && floatingChars.some(i => !state.chars[i].moved)) {
     warn = '⚠ なまえが ながくて はいりきらないよ！ よこに ながい どだいに かえるか、なまえを みじかくしてね';
   } else if (floatingChars.length) {
     const names = floatingChars.map(i => state.chars[i].char).join('');
     warn = `⚠「${names}」が どだいから はみだしてるよ！ 「うごかす」か「おおきさ」で なおしてね`;
-  } else if (crowded) {
-    warn = '⚠ もじが かさなってるよ！ 「おおきさ」を ちいさくしてね';
   } else if (isTooThin()) {
-    warn = '⚠ もじが ちいさくて せんが きえるかも。フォントを「まる」か「ふとポップ」に するか、よこに ながい どだいに かえてね';
+    warn = '⚠ もじが ちいさくて せんが きえるかも。フォントを「まる」か「ふとポップ」に かえてね';
+    soft = true;
+  } else if (state.chars.length && state.colorMode === '2' && state.baseColor === state.textColor) {
+    warn = '⚠ もじと どだいが おなじ いろだよ。なまえが みえにくいかも';
     soft = true;
   }
   floatWarn.hidden = !warn;
@@ -562,19 +576,6 @@ function updateFloatWarn() {
   refreshReady();
 }
 
-// 横一列に並べた となりどうしの文字が 重なっているか。
-// ★手で動かした文字は わざと重ねていることがあるので 調べない
-function isCrowded() {
-  let prevRight = null;
-  for (let i = 0; i < state.chars.length; i++) {
-    const m = charMeshes[i], sel = state.chars[i];
-    if (!m || sel.moved) { prevRight = null; continue; }
-    const { min, max } = m.geometry.boundingBox;
-    if (prevRight !== null && sel.x + min.x < prevRight) return true;
-    prevRight = sel.x + max.x;
-  }
-  return false;
-}
 // 土台に入れるために、線が消えない大きさより 小さくしてあるか
 const isTooThin = () => state.chars.length > 0 && state.charSize < minSizeForFont(state.fontId);
 
@@ -629,10 +630,10 @@ function updateBaseSizeLabel() {
   $('baseWVal').textContent = (baseFootprint.w * MODEL_SCALE_XY).toFixed(0) + ' mm';
   $('baseHVal').textContent = (baseFootprint.h * MODEL_SCALE_XY).toFixed(0) + ' mm';
   // 上限にぶつかって自動で縮めたときは そう伝える（つまみが効かない理由になるので）
-  const clamped = baseFit < 0.999;
+  const clamped = baseFit < 0.999 && (state.baseSX !== 1 || state.baseSY !== 1);
   const hint = $('baseSizeHint');
   hint.textContent = clamped
-    ? `⚠ ${CFG.PLATE_MAX_W_MM}mm × ${CFG.PLATE_MAX_H_MM}mm に おさまるよう じどうで ちいさくしたよ`
+    ? `⚠ ${CFG.PLATE_MAX_W_MM}mm × ${CFG.PLATE_MAX_H_MM}mm に おさまるよう、たてと よこを いっしょに ちいさくしたよ`
     : `できあがりは ${CFG.PLATE_MAX_W_MM}mm × ${CFG.PLATE_MAX_H_MM}mm までに おさまるよ`;
   hint.classList.toggle('warn', clamped);
 }
@@ -664,9 +665,25 @@ function normalizeChar(ch) {
   return ch;
 }
 
+// 入れられなかった文字があったら、だまって消さずに 理由を出す
+function showNameHint(dropped, tooLong) {
+  const seen = [...new Set(dropped)].filter(ch => !/[\s\u200D\uFE0E\uFE0F]/.test(ch)).slice(0, 5).join('');
+  const msgs = [];
+  if (/\p{Script=Han}/u.test(seen)) msgs.push(`「${seen}」は つかえないよ。ひらがなか カタカナで いれてね`);
+  else if (seen) msgs.push(`「${seen}」は つかえないよ`);
+  else if (dropped.length) msgs.push('あいだを あけることは できないよ');
+  if (tooLong) msgs.push(`${MAX_CHARS}もじまでだよ`);
+  $('nameHint').textContent = msgs.join('。');
+}
+
 function onCharsInput(value) {
-  const chars = Array.from(value).map(normalizeChar)
-    .filter(ch => ALLOWED_CHAR.test(ch)).slice(0, MAX_CHARS);
+  // 確定のときに 同じ中身で2回よばれるブラウザがある。2回目で 案内を消さないように
+  if (value && value === state.chars.map(c => c.char).join('')) return;
+  // 半角カナは 全角になおす（濁点も くっつける）
+  const typed = Array.from(value.normalize('NFC').replace(/[\uFF61-\uFF9F]+/g, m => m.normalize('NFKC')));
+  const usable = typed.map(normalizeChar).filter(ch => ALLOWED_CHAR.test(ch));
+  const chars = usable.slice(0, MAX_CHARS);
+  showNameHint(typed.filter(ch => !ALLOWED_CHAR.test(normalizeChar(ch))), usable.length > MAX_CHARS);
   // 同じ場所の同じ文字は、動かした場所や高さを そのまま残す
   state.chars = chars.map((ch, i) => {
     const prev = state.chars[i];
@@ -718,7 +735,9 @@ async function loadFonts() {
   // 読めたときは 何も出さない。困ったときだけ知らせる
   $('fontStatus').textContent = font ? '' : '⚠ フォントを よみこめません（サーバーけいゆで ひらいてください）';
   renderFontPanel();
-  rebuildChars();
+  // ★書体がないと「本当に乗りきる大きさ」を測れない。続きから始めたときのために ここで測りなおす
+  clampCharSize();
+  relayoutChars();
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -886,12 +905,12 @@ for (const which of ['base', 'text']) {
     b.dataset.hex = f.hex;
     b.style.background = hexStr(f.hex);
     b.title = f.name;
-    b.onclick = () => { state[which + 'Color'] = f.hex; syncColorUI(); updateColors(); };
+    b.onclick = () => { state[which + 'Color'] = f.hex; syncColorUI(); updateColors(); updateFloatWarn(); };
     box.appendChild(b);
   });
 }
 document.querySelectorAll('#colorModeSeg button').forEach(btn => {
-  btn.onclick = () => { state.colorMode = btn.dataset.mode; syncColorUI(); updateColors(); };
+  btn.onclick = () => { state.colorMode = btn.dataset.mode; syncColorUI(); updateColors(); updateFloatWarn(); };
 });
 
 // ══════════════════════════════════════════════════════════════════
@@ -902,6 +921,7 @@ function syncHoleUI() {
 }
 holeOpts.querySelectorAll('button').forEach(btn => {
   btn.onclick = () => {
+    if (completeAnim) goStep(state.step);
     const oldFit = baseFit;
     state.hole = btn.dataset.hole;
     syncHoleUI();
@@ -925,7 +945,6 @@ function refreshReady() {
   if (!font) why = 'フォントを よみこみ中…';
   else if (!state.chars.length) why = '②で なまえを いれてね';
   else if (floatingChars.length) why = 'もじが どだいから はみだしてるよ';
-  else if (crowded) why = 'もじが かさなってるよ。どだいか なまえを かえてね';
   btnComplete.disabled = !!why;
   $('completeHint').textContent = why;
 }
@@ -1140,6 +1159,7 @@ function applyState() {
   syncColorUI();
   syncHoleUI();
   refreshChips();
+  $('nameHint').textContent = '';
   renderFontPanel();
   for (const m of charMeshes) if (m) disposeMesh(m);   // 前の作品の文字が 残らないように
   charMeshes = [];
@@ -1158,13 +1178,15 @@ function restart() {
 
 // まちがって消さないよう、送っていない作品があるときは 2回おして消す
 function armRestart(btn, label) {
-  let timer = 0;
+  let timer = 0, armedAt = 0;
   const reset = () => { clearTimeout(timer); timer = 0; btn.textContent = label; btn.classList.remove('sure'); };
   reset();
   btn.onclick = () => {
+    if (timer && Date.now() - armedAt < 700) return;   // うっかり 2回たたいたときは 消さない
     if (timer || !state.chars.length || isSent()) { reset(); restart(); return; }
     btn.textContent = 'いまの さくひんが きえるよ。いいなら もういちど おしてね';
     btn.classList.add('sure');
+    armedAt = Date.now();
     timer = setTimeout(reset, 5000);
   };
 }
@@ -1187,7 +1209,7 @@ function showPage(page) {
   document.querySelectorAll('.step-page').forEach(p => p.classList.toggle('active', +p.dataset.page === page));
   [...stepsEl.children].forEach((dot, i) => {
     dot.classList.toggle('active', i === page);
-    dot.classList.toggle('done', i < page);
+    dot.classList.toggle('done', i < page && !(i === STEP_NAME && !state.chars.length));
   });
   const isDone = page === DONE_PAGE;
   btnBack.disabled = page === 0;
@@ -1197,7 +1219,8 @@ function showPage(page) {
 }
 
 function goStep(i) {
-  const wasDone = done;
+  // できあがりの画面からも、「かんせい」の演出の途中からも 戻れるようにする
+  const wasDone = done || !!completeAnim;
   if (wasDone) leaveDone();
   state.step = Math.max(0, Math.min(LAST_STEP, i));
   showPage(state.step);
@@ -1211,7 +1234,11 @@ function goStep(i) {
 
 btnBack.onclick = () => goStep(done ? LAST_STEP : state.step - 1);
 btnNext.onclick = () => {
-  if (state.step === 1 && !state.chars.length) { charsInput.focus(); return; }
+  if (state.step === STEP_NAME && !state.chars.length) {
+    $('nameHint').textContent = 'なまえを いれてから すすんでね';
+    charsInput.focus();
+    return;
+  }
   goStep(state.step + 1);
 };
 
