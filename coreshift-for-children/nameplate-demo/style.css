@@ -147,7 +147,7 @@ header .title { font-size: 17.5px; font-weight: bold; }
 }
 
 /* ── スマホを横にしたとき：せまいので、これも左右に分ける ──── */
-@media (max-width: 899px) and (max-height: 500px) and (orientation: landscape) {
+@media (min-width: 560px) and (max-width: 899px) and (max-height: 500px) {
   .main { flex-direction: row-reverse; }
   .side { width: 52%; max-height: none; border-right: 1px solid var(--line); background: var(--panel); }
   .stage { min-width: 0; }
@@ -156,6 +156,19 @@ header .title { font-size: 17.5px; font-weight: bold; }
   .panel { border-top: none; padding-top: 8px; }
   header { padding: 5px 10px; }
   .nav { padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); }
+  .nav button { padding: 9px; }
+}
+
+/* ── たてが短い画面（キーボードが出て 画面が縮んだときなど）── */
+@media (max-width: 559px) and (max-height: 500px) {
+  header { padding: 4px 10px; }
+  .home-link { padding: 5px 9px; }
+  .side { max-height: 68dvh; }
+  .steps { padding: 4px 10px 2px; }
+  .step-dot .cap { display: none; }
+  .panel { padding-top: 8px; }
+  .panel-title { margin-bottom: 6px; }
+  .nav { padding: 5px 14px calc(5px + env(safe-area-inset-bottom)); }
   .nav button { padding: 9px; }
 }
 
@@ -293,7 +306,12 @@ input[type=range]::-moz-range-thumb {
 .next-person { margin: 12px 0; background: var(--panel2); color: var(--text); border: 2px solid var(--line); }
 .next-person.primary { background: var(--accent); color: #fff; border-color: var(--accent2); }
 .mini-btn.restart { margin-top: 10px; }
-.sure { background: var(--err) !important; border-color: var(--err2) !important; color: #fff !important; }
+.ask { position: fixed; inset: 0; z-index: 900; background: rgba(15, 23, 42, .7); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.ask-box { width: 100%; max-width: 320px; background: var(--panel); border-radius: 16px; padding: 18px; text-align: center; }
+.ask-box p { font-size: 16px; font-weight: bold; line-height: 1.6; margin-bottom: 14px; }
+.ask-box .yes { margin-top: 10px; background: var(--panel2); color: var(--err2); border: 2px solid var(--err); }
+/* 連打よけで 休んでいるあいだ（app.js の waitForQuiet） */
+.resting .ask-box button, .resting .next-person, .resting #btnSubmit { opacity: .45; }
 
 /* ── あいことばの入口（gate.js）─────────────────────────── */
 .gate {
@@ -365,4 +383,7 @@ input[type=range]::-moz-range-thumb {
   header { padding: 8px 10px; }
   header .title { font-size: 14px; }
   .home-link { font-size: 12px; padding: 7px 9px; }
+}
+@media (max-width: 360px) {
+  .stage-warn { font-size: 12px; padding: 5px 9px; }
 }
