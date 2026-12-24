@@ -695,7 +695,7 @@ function showNameHint(dropped, tooLong) {
 
 function onCharsInput(value) {
   // 確定のときに 同じ中身で2回よばれるブラウザがある。2回目で 案内を消さないように
-  if (value && value === state.chars.map(c => c.char).join('')) return;
+  if (value === state.chars.map(c => c.char).join('')) return;
   // 半角カナは 全角になおす（濁点も くっつける）
   const typed = Array.from(value.normalize('NFC').replace(/[\uFF61-\uFF9F]+/g, m => m.normalize('NFKC')));
   const usable = typed.map(normalizeChar).filter(ch => ALLOWED_CHAR.test(ch));
@@ -716,6 +716,7 @@ function onCharsInput(value) {
 // 日本語入力の変換中は 待つ（確定してから反映する）
 charsInput.addEventListener('input', e => { if (!e.isComposing) onCharsInput(e.target.value); });
 charsInput.addEventListener('compositionend', e => onCharsInput(e.target.value));
+// 確定の知らせが来ないこともあるので、つぎの段へ進むときにも 欄を読みなおす（btnNext・goStep）
 
 // ══════════════════════════════════════════════════════════════════
 //  ③ フォント
@@ -1205,7 +1206,11 @@ function waitForQuiet() {
   document.body.classList.add('resting');
   quietTimer = setTimeout(() => { quietTimer = 0; document.body.classList.remove('resting'); }, QUIET_MS);
 }
-document.addEventListener('pointerdown', () => { if (quietTimer) waitForQuiet(); }, true);
+let lastTap = { x: -1, y: -1 };
+document.addEventListener('pointerdown', e => {
+  lastTap = { x: e.clientX, y: e.clientY };
+  if (quietTimer) waitForQuiet();
+}, true);
 document.addEventListener('click', e => {
   if (!quietTimer || !e.target.closest('#panel, #askRestart')) return;
   e.preventDefault();
@@ -1216,6 +1221,11 @@ document.addEventListener('click', e => {
 function askRestart() {
   if (!state.chars.length || isSent()) { restart(); waitForQuiet(); return; }
   $('askRestart').hidden = false;
+  // ★いま押した場所に「けして」が来ないようにする。来るときは「けさないで」と入れかえる
+  const box = $('askRestart').querySelector('.ask-box');
+  box.classList.remove('swap');
+  const r = $('btnAskYes').getBoundingClientRect(), pad = 16;
+  if (lastTap.x > r.left - pad && lastTap.x < r.right + pad && lastTap.y > r.top - pad && lastTap.y < r.bottom + pad) box.classList.add('swap');
   waitForQuiet();
 }
 $('btnAskNo').onclick = () => { $('askRestart').hidden = true; };
@@ -1250,6 +1260,7 @@ function showPage(page) {
 }
 
 function goStep(i) {
+  if (state.step === STEP_NAME) onCharsInput(charsInput.value);
   // できあがりの画面からも、「かんせい」の演出の途中からも 戻れるようにする
   const wasDone = done || !!completeAnim;
   if (wasDone) leaveDone();
@@ -1265,10 +1276,15 @@ function goStep(i) {
 
 btnBack.onclick = () => goStep(done ? LAST_STEP : state.step - 1);
 btnNext.onclick = () => {
-  if (state.step === STEP_NAME && !state.chars.length) {
-    $('nameHint').textContent = 'なまえを いれてから すすんでね';
-    charsInput.focus();
-    return;
+  if (state.step === STEP_NAME) {
+    const before = charsInput.value;
+    onCharsInput(before);
+    if (charsInput.value !== before) return;   // 使えない字を いま消した。理由を読んでもらうため 進まない
+    if (!state.chars.length) {
+      if (!$('nameHint').textContent) $('nameHint').textContent = 'なまえを いれてから すすんでね';
+      charsInput.focus();
+      return;
+    }
   }
   goStep(state.step + 1);
 };

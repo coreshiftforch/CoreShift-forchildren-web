@@ -309,7 +309,9 @@ input[type=range]::-moz-range-thumb {
 .ask { position: fixed; inset: 0; z-index: 900; background: rgba(15, 23, 42, .7); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .ask-box { width: 100%; max-width: 320px; background: var(--panel); border-radius: 16px; padding: 18px; text-align: center; }
 .ask-box p { font-size: 16px; font-weight: bold; line-height: 1.6; margin-bottom: 14px; }
-.ask-box .yes { margin-top: 10px; background: var(--panel2); color: var(--err2); border: 2px solid var(--err); }
+.ask-btns { display: flex; flex-direction: column; gap: 10px; }
+.ask-box.swap .ask-btns { flex-direction: column-reverse; }
+.ask-box .yes { background: var(--panel2); color: var(--err2); border: 2px solid var(--err); }
 /* 連打よけで 休んでいるあいだ（app.js の waitForQuiet） */
 .resting .ask-box button, .resting .next-person, .resting #btnSubmit { opacity: .45; }
 
@@ -386,4 +388,20 @@ input[type=range]::-moz-range-thumb {
 }
 @media (max-width: 360px) {
   .stage-warn { font-size: 12px; padding: 5px 9px; }
+}
+
+/* 横向きで キーボードが出たときのように、たてが とても短い画面。名前の欄を いちばんに見せる */
+@media (max-height: 260px) {
+  header, .steps, .stage-hint { display: none; }
+  .side { max-height: none; }
+  .panel { padding: 6px 12px; }
+  .panel-title { font-size: 13px; margin-bottom: 4px; }
+  .chars-input { font-size: 24px; padding: 6px; }
+  .nav { padding: 4px 12px; }
+  .nav button { padding: 6px; font-size: 14px; }
+  .ask { padding: 6px; }
+  .ask-box { max-width: 460px; padding: 10px; }
+  .ask-box p { margin-bottom: 8px; }
+  .ask-btns { flex-direction: row; }
+  .ask-box.swap .ask-btns { flex-direction: row-reverse; }
 }
