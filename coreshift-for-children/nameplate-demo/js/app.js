@@ -1197,22 +1197,44 @@ function restart() {
 }
 
 // ── 連打よけ ──
-// 画面が切りかわった直後は、指が しばらく止まるまで ボタンを効かせない。
-// ★「かんせい」を たたき続けた子が、同じ場所に出てくる「つぎの人」まで押してしまうため
+// 画面が切りかわると、さっきまで押していた場所に 別のボタンが来ることがある。
+// ★画面の大きさごとに ボタンの場所を直しても きりがないので、どのボタンにも効く決まりにしている。
+//   ① 切りかわった直後は、指が QUIET_MS 止まるまで どのボタンも効かせない
+//   ② さいごに押した場所に来たボタンは、押し続けているあいだ 効かせない（ゆっくりした連打よけ）
 const QUIET_MS = 700;
-let quietTimer = 0;
-function waitForQuiet() {
+const HOLD_MIN_MS = 1500;    // ②を 切りかわってから 少なくとも続ける時間
+const HOLD_TAP_MS = 2500;    // ②のボタンを たたいたら、そこから さらに続ける時間
+let quietTimer = 0, holdTimer = 0;
+let lastTap = { x: -1, y: -1 };
+
+function rest() {
   clearTimeout(quietTimer);
   document.body.classList.add('resting');
   quietTimer = setTimeout(() => { quietTimer = 0; document.body.classList.remove('resting'); }, QUIET_MS);
 }
-let lastTap = { x: -1, y: -1 };
+const heldButtons = () => document.querySelectorAll('.held');
+function holdFor(ms) {
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => heldButtons().forEach(b => b.classList.remove('held')), ms);
+}
+const isUnder = (el, p, pad = 16) => {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && p.x > r.left - pad && p.x < r.right + pad && p.y > r.top - pad && p.y < r.bottom + pad;
+};
+// 画面が切りかわったら よぶ
+function waitForQuiet() {
+  rest();
+  heldButtons().forEach(b => b.classList.remove('held'));
+  document.querySelectorAll('#panel button, #askRestart button').forEach(b => b.classList.toggle('held', isUnder(b, lastTap)));
+  holdFor(HOLD_MIN_MS);
+}
 document.addEventListener('pointerdown', e => {
   lastTap = { x: e.clientX, y: e.clientY };
-  if (quietTimer) waitForQuiet();
+  if (quietTimer) rest();
+  if (e.target.closest('.held')) holdFor(HOLD_TAP_MS);
 }, true);
 document.addEventListener('click', e => {
-  if (!quietTimer || !e.target.closest('#panel, #askRestart')) return;
+  if (!e.target.closest('.held') && !(quietTimer && e.target.closest('#panel, #askRestart'))) return;
   e.preventDefault();
   e.stopPropagation();
 }, true);
@@ -1224,8 +1246,7 @@ function askRestart() {
   // ★いま押した場所に「けして」が来ないようにする。来るときは「けさないで」と入れかえる
   const box = $('askRestart').querySelector('.ask-box');
   box.classList.remove('swap');
-  const r = $('btnAskYes').getBoundingClientRect(), pad = 16;
-  if (lastTap.x > r.left - pad && lastTap.x < r.right + pad && lastTap.y > r.top - pad && lastTap.y < r.bottom + pad) box.classList.add('swap');
+  if (isUnder($('btnAskYes'), lastTap)) box.classList.add('swap');
   waitForQuiet();
 }
 $('btnAskNo').onclick = () => { $('askRestart').hidden = true; };
